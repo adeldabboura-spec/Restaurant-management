@@ -1,0 +1,87 @@
+# Restaurant POS - Nginx production example (same-origin SPA + Laravel API).
+# Replace pos.example.com, paths, PHP-FPM socket and TLS certificate paths.
+# Do not use this file unchanged; validate with: nginx -t
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name pos.example.com;
+
+    # Redirect all plain HTTP traffic to HTTPS (also used for ACME challenges
+    # if you issue certificates with certbot --webroot).
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name pos.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/pos.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/pos.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+
+    # Built frontend (npm run build output).
+    root /var/www/restaurant/frontend/dist;
+    index index.html;
+
+    # Security headers for the SPA. Laravel's SecurityHeaders middleware adds
+    # the same baseline headers on API responses; these protect the static app.
+    # CSP notes:
+    #  - style-src keeps 'unsafe-inline' for React/Recharts style attributes and
+    #    print styles; scripts remain strict 'self' (no inline/eval).
+    #  - fonts.googleapis.com / fonts.gstatic.com are required for Cairo font.
+    #  - no CSP rule blocks window.print(); printing uses the existing print CSS.
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests" always;
+
+    client_max_body_size 5m;
+
+    # Laravel API (same origin, so the SPA can use VITE_API_BASE_URL=/api).
+    location /api/ {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME /var/www/restaurant/public/index.php;
+        fastcgi_param SCRIPT_NAME /index.php;
+        fastcgi_param HTTPS on;
+        fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+    }
+
+    # Public storage disk (menu item images created via php artisan storage:link).
+    location /storage/ {
+        alias /var/www/restaurant/public/storage/;
+        expires 7d;
+        access_log off;
+    }
+
+    # Hashed Vite assets are immutable. Avoid add_header here so the server-level
+    # security headers above remain inherited.
+    location /assets/ {
+        expires 1y;
+        access_log off;
+        try_files $uri =404;
+    }
+
+    # SPA history fallback (React Router: /staff-portal, /pos, /reserve, ...).
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # Never expose dotfiles or source maps.
+    location ~ /\.(?!well-known) {
+        deny all;
+    }
+}
