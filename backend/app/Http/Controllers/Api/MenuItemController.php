@@ -8,11 +8,15 @@ use App\Http\Requests\MenuItem\UpdateMenuItemAvailabilityRequest;
 use App\Http\Requests\MenuItem\UpdateMenuItemRequest;
 use App\Http\Resources\MenuItemResource;
 use App\Models\MenuItem;
+use App\Rules\SafeMenuItemImage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class MenuItemController extends Controller
 {
@@ -50,14 +54,22 @@ class MenuItemController extends Controller
             $imagePath = $this->storeImage($request->file('image'));
         }
 
-        $menuItem = MenuItem::create([
-            'category_id' => $validated['category_id'],
-            'name' => $validated['name'],
-            'description' => $validated['description'] ?? null,
-            'price' => $validated['price'],
-            'image' => $imagePath,
-            'is_available' => $validated['is_available'] ?? true,
-        ]);
+        try {
+            $menuItem = MenuItem::create([
+                'category_id' => $validated['category_id'],
+                'name' => $validated['name'],
+                'description' => $validated['description'] ?? null,
+                'price' => $validated['price'],
+                'image' => $imagePath,
+                'is_available' => $validated['is_available'] ?? true,
+            ]);
+        } catch (\Throwable $exception) {
+            if ($imagePath !== null) {
+                $this->deleteImage($imagePath);
+            }
+
+            throw $exception;
+        }
 
         return MenuItemResource::make($menuItem->load('category'))
             ->response()
@@ -67,16 +79,29 @@ class MenuItemController extends Controller
     public function update(UpdateMenuItemRequest $request, MenuItem $menuItem): MenuItemResource
     {
         $validated = $request->validated();
+        $oldImage = $menuItem->image;
+        $newImage = null;
 
         if ($request->hasFile('image')) {
-            $this->deleteImage($menuItem->image);
-            $validated['image'] = $this->storeImage($request->file('image'));
-        } elseif (array_key_exists('image', $validated) && $validated['image'] === null) {
-            $this->deleteImage($menuItem->image);
-            $validated['image'] = null;
+            $newImage = $this->storeImage($request->file('image'));
+            $validated['image'] = $newImage;
         }
 
-        $menuItem->update($validated);
+        try {
+            $menuItem->update($validated);
+        } catch (\Throwable $exception) {
+            // Keep the old image intact and remove the fresh upload if the DB update fails.
+            if ($newImage !== null) {
+                $this->deleteImage($newImage);
+            }
+
+            throw $exception;
+        }
+
+        // Only remove the previous file after the new image and DB record are saved.
+        if ($oldImage !== null && $oldImage !== $menuItem->image) {
+            $this->deleteImage($oldImage);
+        }
 
         return MenuItemResource::make($menuItem->refresh()->load('category'));
     }
@@ -104,8 +129,9 @@ class MenuItemController extends Controller
             ], 409);
         }
 
-        $this->deleteImage($menuItem->image);
+        $image = $menuItem->image;
         $menuItem->delete();
+        $this->deleteImage($image);
 
         return response()->json([
             'message' => 'Menu item deleted successfully.',
@@ -114,7 +140,39 @@ class MenuItemController extends Controller
 
     private function storeImage(UploadedFile $file): string
     {
-        return $file->store('menu-items', 'public');
+        $path = $file->getRealPath();
+        $mime = $path !== false ? (new \finfo(FILEINFO_MIME_TYPE))->file($path) : false;
+        $extension = is_string($mime) ? (SafeMenuItemImage::ALLOWED_MIME_TYPES[$mime] ?? null) : null;
+
+        if ($extension === null) {
+            throw ValidationException::withMessages([
+                'image' => ['The image must be a valid JPEG, PNG, WebP, or GIF file.'],
+            ]);
+        }
+
+        $dimensions = $path !== false ? @getimagesize($path) : false;
+        $width = $dimensions !== false ? (int) $dimensions[0] : 0;
+        $height = $dimensions !== false ? (int) $dimensions[1] : 0;
+
+        if ($dimensions === false
+            || $width < SafeMenuItemImage::MIN_DIMENSION
+            || $height < SafeMenuItemImage::MIN_DIMENSION
+            || $width > SafeMenuItemImage::MAX_DIMENSION
+            || $height > SafeMenuItemImage::MAX_DIMENSION
+        ) {
+            throw ValidationException::withMessages([
+                'image' => ['The image dimensions are not allowed.'],
+            ]);
+        }
+
+        $filename = Str::random(40).'.'.$extension;
+        $storedPath = $file->storeAs('menu-items', $filename, 'public');
+
+        if ($storedPath === false) {
+            throw new RuntimeException('Unable to store the menu item image.');
+        }
+
+        return $storedPath;
     }
 
     private function deleteImage(?string $path): void

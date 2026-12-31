@@ -104,6 +104,8 @@ class MenuItemTest extends TestCase
 
         $menuItem = MenuItem::findOrFail($response->json('data.id'));
         $this->assertNotNull($menuItem->image);
+        $this->assertMatchesRegularExpression('/^menu-items\/[A-Za-z0-9]{40}\.jpg$/', $menuItem->image);
+        $this->assertStringNotContainsString('burger', $menuItem->image);
         Storage::disk('public')->assertExists($menuItem->image);
         $this->assertStringContainsString('/storage/', $response->json('data.image_url'));
 
@@ -130,6 +132,8 @@ class MenuItemTest extends TestCase
 
         $menuItem->refresh();
         $this->assertNotSame($oldImage, $menuItem->image);
+        $this->assertMatchesRegularExpression('/^menu-items\/[A-Za-z0-9]{40}\.png$/', $menuItem->image);
+        $this->assertStringNotContainsString('new-burger', $menuItem->image);
         Storage::disk('public')->assertMissing($oldImage);
         Storage::disk('public')->assertExists($menuItem->image);
 
@@ -181,6 +185,94 @@ class MenuItemTest extends TestCase
             ])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['category_id', 'name', 'price']);
+    }
+
+    public function test_menu_item_image_validation_checks_real_mime_blocks_svg_and_enforces_dimensions(): void
+    {
+        Storage::fake('public');
+
+        $admin = User::factory()->admin()->create();
+        $category = Category::create(['name' => 'Burgers']);
+        $token = $this->tokenFor($admin);
+
+        $invalidFiles = [
+            // SVG disguised with a raster extension and a fake client MIME type.
+            UploadedFile::fake()->createWithContent(
+                'evil.png',
+                '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+            ),
+            UploadedFile::fake()->create('icon.svg', 10, 'image/svg+xml'),
+            // Empty content pretending to be a JPEG.
+            UploadedFile::fake()->create('fake.jpg', 10, 'image/jpeg'),
+            // Dimensions too small.
+            UploadedFile::fake()->image('tiny.jpg', 8, 8),
+            // Dimensions too large.
+            UploadedFile::fake()->image('wide.png', 5000, 32),
+        ];
+
+        foreach ($invalidFiles as $index => $file) {
+            $this->withToken($token)
+                ->post('/api/menu-items', [
+                    'category_id' => $category->id,
+                    'name' => 'Invalid Image '.$index,
+                    'price' => 10,
+                    'image' => $file,
+                ], ['Accept' => 'application/json'])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['image']);
+        }
+
+        $response = $this->withToken($token)
+            ->post('/api/menu-items', [
+                'category_id' => $category->id,
+                'name' => 'Valid PNG',
+                'price' => 12,
+                'image' => UploadedFile::fake()->image('valid.png', 320, 240),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated();
+
+        $menuItem = MenuItem::findOrFail($response->json('data.id'));
+        $this->assertMatchesRegularExpression('/^menu-items\/[A-Za-z0-9]{40}\.png$/', $menuItem->image);
+        Storage::disk('public')->assertExists($menuItem->image);
+    }
+
+    public function test_failed_menu_item_update_preserves_old_image_and_removes_new_upload(): void
+    {
+        Storage::fake('public');
+
+        $admin = User::factory()->admin()->create();
+        $category = Category::create(['name' => 'Burgers']);
+        $oldImage = 'menu-items/old-image.jpg';
+        Storage::disk('public')->put($oldImage, 'old-image');
+
+        $menuItem = MenuItem::create([
+            'category_id' => $category->id,
+            'name' => 'Original Burger',
+            'price' => '15.00',
+            'image' => $oldImage,
+        ]);
+
+        MenuItem::updating(function (): void {
+            throw new \RuntimeException('Simulated DB failure');
+        });
+
+        $this->withoutExceptionHandling();
+
+        try {
+            $this->withToken($this->tokenFor($admin))
+                ->patch('/api/menu-items/'.$menuItem->id, [
+                    'name' => 'Updated Burger',
+                    'image' => UploadedFile::fake()->image('new-burger.jpg', 200, 200),
+                ], ['Accept' => 'application/json']);
+
+            $this->fail('Expected the simulated database failure to be thrown.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Simulated DB failure', $exception->getMessage());
+        }
+
+        $this->assertSame($oldImage, $menuItem->fresh()->image);
+        Storage::disk('public')->assertExists($oldImage);
+        $this->assertSame([$oldImage], Storage::disk('public')->allFiles('menu-items'));
     }
 
     public function test_cashier_can_toggle_availability_but_cannot_manage_items(): void

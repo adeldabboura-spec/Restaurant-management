@@ -16,6 +16,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | POS Maximum Discount Percentage
+    |--------------------------------------------------------------------------
+    |
+    | Maximum discount allowed on an order as a percentage of the server-side
+    | subtotal (0-100). Only administrators may apply a non-zero discount.
+    |
+    */
+
+    'max_discount_percent' => (float) env('POS_MAX_DISCOUNT_PERCENT', 50),
+
+    /*
+    |--------------------------------------------------------------------------
     | Reservation Slot Duration (minutes)
     |--------------------------------------------------------------------------
     |

@@ -8,6 +8,7 @@ use App\Models\Order;
 use App\Models\Table;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 class OrderTest extends TestCase
@@ -53,7 +54,7 @@ class OrderTest extends TestCase
 
     public function test_order_totals_are_calculated_on_server_and_unit_prices_are_snapshotted(): void
     {
-        $cashier = User::factory()->cashier()->create();
+        $admin = User::factory()->admin()->create();
         $category = Category::create(['name' => 'Food']);
         $burger = MenuItem::create([
             'category_id' => $category->id,
@@ -68,7 +69,7 @@ class OrderTest extends TestCase
             'is_available' => true,
         ]);
 
-        $response = $this->withToken($this->tokenFor($cashier))
+        $response = $this->withToken($this->tokenFor($admin))
             ->postJson('/api/orders', [
                 'order_type' => 'takeaway',
                 'notes' => 'No onion',
@@ -94,7 +95,7 @@ class OrderTest extends TestCase
             ->assertCreated()
             ->assertJsonPath('data.order_type', 'takeaway')
             ->assertJsonPath('data.status', 'pending')
-            ->assertJsonPath('data.user_id', $cashier->id)
+            ->assertJsonPath('data.user_id', $admin->id)
             ->assertJsonPath('data.subtotal', '45.50')
             ->assertJsonPath('data.discount', '5.50')
             ->assertJsonPath('data.tax', '6.00')
@@ -109,12 +110,99 @@ class OrderTest extends TestCase
         $burger->update(['price' => '99.99']);
         $water->update(['price' => '12.00']);
 
-        $this->withToken($this->tokenFor($cashier))
+        $this->withToken($this->tokenFor($admin))
             ->getJson('/api/orders/'.$orderId)
             ->assertOk()
             ->assertJsonPath('data.total_amount', '46.00')
             ->assertJsonPath('data.order_items.0.unit_price', '20.00')
             ->assertJsonPath('data.order_items.1.unit_price', '5.50');
+    }
+
+    public function test_only_admin_can_apply_discount_and_discounts_are_audited(): void
+    {
+        Log::spy();
+
+        $admin = User::factory()->admin()->create();
+        $cashier = User::factory()->cashier()->create();
+        $category = Category::create(['name' => 'Food']);
+        $item = MenuItem::create([
+            'category_id' => $category->id,
+            'name' => 'Meal',
+            'price' => '20.00',
+            'is_available' => true,
+        ]);
+
+        $payload = [
+            'order_type' => 'takeaway',
+            'discount' => '5.00',
+            'items' => [['menu_item_id' => $item->id, 'quantity' => 1]],
+        ];
+
+        $this->withToken($this->tokenFor($cashier))
+            ->postJson('/api/orders', $payload)
+            ->assertStatus(403)
+            ->assertJsonPath('message', 'Only administrators can apply discounts.');
+
+        $this->assertDatabaseCount('orders', 0);
+        Log::shouldNotHaveReceived('info');
+
+        $response = $this->withToken($this->tokenFor($admin))
+            ->postJson('/api/orders', $payload)
+            ->assertCreated()
+            ->assertJsonPath('data.discount', '5.00')
+            ->assertJsonPath('data.total_amount', '17.25');
+
+        $orderId = $response->json('data.id');
+
+        Log::shouldHaveReceived('info')
+            ->once()
+            ->withArgs(function (string $message, array $context = []) use ($admin, $orderId): bool {
+                return $message === 'Order discount applied.'
+                    && ($context['event'] ?? null) === 'order.discount_applied'
+                    && ($context['order_id'] ?? null) === $orderId
+                    && ($context['actor_id'] ?? null) === $admin->id
+                    && ($context['actor_email'] ?? null) === $admin->email
+                    && ($context['actor_role'] ?? null) === 'admin'
+                    && ($context['discount'] ?? null) === '5.00';
+            });
+    }
+
+    public function test_discount_cannot_exceed_max_discount_percentage(): void
+    {
+        config(['pos.max_discount_percent' => 20]);
+
+        $admin = User::factory()->admin()->create();
+        $category = Category::create(['name' => 'Food']);
+        $item = MenuItem::create([
+            'category_id' => $category->id,
+            'name' => 'Meal',
+            'price' => '100.00',
+            'is_available' => true,
+        ]);
+        $token = $this->tokenFor($admin);
+
+        $this->withToken($token)
+            ->postJson('/api/orders', [
+                'order_type' => 'takeaway',
+                'discount' => '20.01',
+                'items' => [['menu_item_id' => $item->id, 'quantity' => 1]],
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['discount']);
+
+        $this->assertDatabaseCount('orders', 0);
+
+        $this->withToken($token)
+            ->postJson('/api/orders', [
+                'order_type' => 'takeaway',
+                'discount' => '20.00',
+                'items' => [['menu_item_id' => $item->id, 'quantity' => 1]],
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.discount', '20.00')
+            ->assertJsonPath('data.subtotal', '100.00')
+            ->assertJsonPath('data.tax', '12.00')
+            ->assertJsonPath('data.total_amount', '92.00');
     }
 
     public function test_order_creation_validates_items_availability_quantity_and_discount(): void

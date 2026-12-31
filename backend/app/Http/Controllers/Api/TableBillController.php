@@ -88,6 +88,8 @@ class TableBillController extends Controller
     public function settle(Table $table): TableBillSettlementResource
     {
         $settlement = DB::transaction(function () use ($table): array {
+            // Consistent lock order across order/table transactions: table first,
+            // then open orders ordered by id, matching OrderController.
             $lockedTable = Table::query()->lockForUpdate()->findOrFail($table->id);
 
             $openOrders = $this->openOrdersQuery($lockedTable)
