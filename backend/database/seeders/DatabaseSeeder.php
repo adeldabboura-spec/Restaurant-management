@@ -17,8 +17,6 @@ class DatabaseSeeder extends Seeder
 {
     use WithoutModelEvents;
 
-    private const DEMO_PASSWORD = 'Password@123';
-
     /**
      * Seed the application's database.
      */
@@ -32,34 +30,44 @@ class DatabaseSeeder extends Seeder
     }
 
     /**
-     * Seed the demo accounts for each role.
+     * Seed the demo accounts for each role outside production.
      */
     private function seedUsers(): void
     {
+        if (app()->environment('production')) {
+            $this->command?->warn('Demo staff accounts are disabled in production.');
+
+            return;
+        }
+
         $users = [
             [
-                'name' => 'Restaurant Admin',
-                'email' => 'admin@restaurant.test',
+                'name' => (string) config('seeder.users.admin.name'),
+                'email' => (string) config('seeder.users.admin.email'),
+                'password' => (string) config('seeder.users.admin.password'),
                 'role' => UserRole::Admin,
             ],
             [
-                'name' => 'Restaurant Cashier',
-                'email' => 'cashier@restaurant.test',
+                'name' => (string) config('seeder.users.cashier.name'),
+                'email' => (string) config('seeder.users.cashier.email'),
+                'password' => (string) config('seeder.users.cashier.password'),
                 'role' => UserRole::Cashier,
             ],
             [
-                'name' => 'Restaurant Kitchen',
-                'email' => 'kitchen@restaurant.test',
+                'name' => (string) config('seeder.users.kitchen.name'),
+                'email' => (string) config('seeder.users.kitchen.email'),
+                'password' => (string) config('seeder.users.kitchen.password'),
                 'role' => UserRole::Kitchen,
             ],
         ];
 
         foreach ($users as $user) {
-            User::updateOrCreate(
+            // Preserve existing accounts and their passwords on re-seed.
+            User::firstOrCreate(
                 ['email' => $user['email']],
                 [
                     'name' => $user['name'],
-                    'password' => Hash::make(self::DEMO_PASSWORD),
+                    'password' => Hash::make($user['password']),
                     'role' => $user['role'],
                     'is_active' => true,
                 ],

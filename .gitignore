@@ -1,22 +1,35 @@
-*.log
-.DS_Store
+# Environment files (keep examples only)
 .env
 .env.*
 !.env.example
-.phpactor.json
-.phpunit.result.cache
-/.fleet
-/.idea
-/.nova
-/.phpunit.cache
-/.vscode
-/.zed
-/auth.json
-/node_modules
+!backend/.env.example
+!frontend/.env.example
+
+# Dependencies
+/vendor/
+/backend/vendor/
+node_modules/
+
+# Frontend build output and caches
+dist/
+dist-ssr/
+*.tsbuildinfo
 /public/build
 /public/hot
-/public/storage
-/storage/*.key
+
+# Laravel caches, logs, sessions and compiled views
+/backend/storage/logs/*
+!/backend/storage/logs/.gitignore
+/backend/storage/framework/cache/data/*
+!/backend/storage/framework/cache/data/.gitignore
+/backend/storage/framework/sessions/*
+!/backend/storage/framework/sessions/.gitignore
+/backend/storage/framework/views/*
+!/backend/storage/framework/views/.gitignore
+/backend/storage/framework/testing/*
+!/backend/storage/framework/testing/.gitignore
+/backend/storage/pail
+/backend/storage/*.key
 /storage/logs/*
 !/storage/logs/.gitignore
 /storage/framework/cache/data/*
@@ -26,13 +39,31 @@
 /storage/framework/views/*
 !/storage/framework/views/.gitignore
 /storage/pail
-/vendor
-frontend/node_modules
-frontend/dist
-frontend/dist-ssr
-frontend/.env
-frontend/.env.*
-!frontend/.env.example
+/storage/*.key
+/backend/bootstrap/cache/*.php
+!/backend/bootstrap/cache/.gitignore
+/bootstrap/cache/*.php
+!/bootstrap/cache/.gitignore
+
+# PHPUnit / tooling caches
+.phpunit.result.cache
+.phpunit.cache/
+/backend/.phpunit.cache/
+.phpactor.json
+/auth.json
+/public/storage
+
+# Editors and OS files
+*.log
+.DS_Store
+Thumbs.db
+/.fleet
+/.idea
+/.nova
+/.vscode
+/.zed
+
+# Local certificates / secrets
 *.pem
 *.key
 *.crt
@@ -40,4 +71,3 @@ frontend/.env.*
 *.pfx
 Homestead.json
 Homestead.yaml
-Thumbs.db
