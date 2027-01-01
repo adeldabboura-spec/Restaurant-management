@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\MenuItem;
 
+use App\Rules\SafeMenuItemImage;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateMenuItemRequest extends FormRequest
@@ -30,7 +31,7 @@ class UpdateMenuItemRequest extends FormRequest
             'name' => ['sometimes', 'required', 'string', 'max:255'],
             'description' => ['sometimes', 'nullable', 'string', 'max:5000'],
             'price' => ['sometimes', 'required', 'numeric', 'min:0', 'max:99999999.99', 'decimal:0,2'],
-            'image' => ['sometimes', 'nullable', 'image', 'mimes:jpg,jpeg,png,webp,gif', 'max:2048'],
+            'image' => ['sometimes', 'nullable', 'file', 'max:'.SafeMenuItemImage::MAX_KILOBYTES, new SafeMenuItemImage()],
             'is_available' => ['sometimes', 'boolean'],
         ];
     }

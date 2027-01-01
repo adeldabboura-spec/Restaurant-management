@@ -57,6 +57,7 @@ class TableBillTest extends TestCase
         $cashier = User::factory()->cashier()->create();
         $admin = User::factory()->admin()->create();
         $token = $this->tokenFor($cashier);
+        $adminToken = $this->tokenFor($admin);
 
         $category = Category::create(['name' => 'Food']);
         $meal = $this->menuItem($category, 'Meal', '50.00');
@@ -72,8 +73,8 @@ class TableBillTest extends TestCase
             ['menu_item_id' => $cola->id, 'quantity' => 1],
         ]);
 
-        // Order #2 on the now occupied table: 3 x Cola (15.00) - 5.00 = 10.00, tax 1.50, total 11.50.
-        $secondOrderId = $this->createDineInOrder($token, $table->id, [
+        // Order #2 on the now occupied table: 3 x Cola (15.00) - 5.00 (admin discount) = 10.00, tax 1.50, total 11.50.
+        $secondOrderId = $this->createDineInOrder($adminToken, $table->id, [
             ['menu_item_id' => $cola->id, 'quantity' => 3],
         ], 5.0);
 
