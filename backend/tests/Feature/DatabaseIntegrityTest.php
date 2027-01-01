@@ -12,6 +12,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Table;
 use App\Models\User;
+use Database\Seeders\DatabaseSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -185,6 +186,34 @@ class DatabaseIntegrityTest extends TestCase
         $this->assertSame(3, User::count());
         $this->assertSame(4, Category::count());
         $this->assertSame(16, MenuItem::count());
+        $this->assertSame(10, Table::count());
+    }
+
+    public function test_database_seeder_uses_configured_passwords_and_preserves_existing_staff_passwords(): void
+    {
+        config(['seeder.users.admin.password' => 'Configured@123']);
+
+        $this->seed();
+
+        $admin = User::where('email', 'admin@restaurant.test')->firstOrFail();
+        $this->assertTrue(Hash::check('Configured@123', $admin->password));
+
+        $admin->update(['password' => Hash::make('Changed@456')]);
+
+        $this->seed();
+
+        $this->assertTrue(Hash::check('Changed@456', $admin->fresh()->password));
+        $this->assertSame(3, User::count());
+    }
+
+    public function test_database_seeder_skips_demo_accounts_in_production(): void
+    {
+        $this->app['env'] = 'production';
+
+        $this->app->make(DatabaseSeeder::class)->run();
+
+        $this->assertSame(0, User::count());
+        $this->assertSame(4, Category::count());
         $this->assertSame(10, Table::count());
     }
 }
